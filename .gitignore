@@ -1,0 +1,19 @@
+# Python 运行产物
+__pycache__/
+*.pyc
+.venv/
+
+# 本地私密配置与运行数据（不公开）
+.streamlit/secrets.toml
+search_log.json
+literature_results.json
+
+# 个人文档与受版权保护的知网原文（不公开）
+*.docx
+~$*
+caj_*.pdf
+tang_hongwei.pdf
+.qoder-office-docx-locks/
+
+# 图标生成脚本的中间产物（app_icon.png/ico/svg 保留，界面要用）
+icon_sizes/

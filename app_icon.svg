@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- 透明可审计的学术文献聚合检索工具 · 图标矢量母版 -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1b4b7a"/>
+      <stop offset="1" stop-color="#0d6974"/>
+    </linearGradient>
+    <linearGradient id="gloss" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.10"/>
+      <stop offset="0.55" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+    <clipPath id="bgClip"><rect x="32" y="32" width="960" height="960" rx="224"/></clipPath>
+    <clipPath id="glassClip"><circle cx="430" cy="430" r="196"/></clipPath>
+    <filter id="soft" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="14"/>
+    </filter>
+  </defs>
+
+  <g clip-path="url(#bgClip)">
+    <rect x="32" y="32" width="960" height="960" fill="url(#bg)"/>
+    <rect x="32" y="32" width="960" height="560" fill="url(#gloss)"/>
+
+    <!-- 投影 -->
+    <g filter="url(#soft)" opacity="0.45" fill="#061628">
+      <circle cx="430" cy="446" r="270"/>
+      <line x1="620" y1="636" x2="840" y2="856" stroke="#061628" stroke-width="100" stroke-linecap="round"/>
+      <circle cx="800" cy="266" r="118"/>
+    </g>
+
+    <!-- 放大镜 -->
+    <circle cx="430" cy="430" r="270" fill="#c47e10"/>
+    <circle cx="430" cy="430" r="264" fill="#f5a623"/>
+    <circle cx="430" cy="430" r="206" fill="#1e5586"/>
+    <g clip-path="url(#glassClip)" stroke-linecap="round">
+      <line x1="323" y1="333" x2="543" y2="333" stroke="#f4efe2" stroke-width="30"/>
+      <line x1="323" y1="407" x2="504" y2="407" stroke="#f4efe2" stroke-width="30"/>
+      <line x1="323" y1="481" x2="544" y2="481" stroke="#f5a623" stroke-width="30"/>
+      <line x1="323" y1="555" x2="458" y2="555" stroke="#f4efe2" stroke-width="30"/>
+    </g>
+    <path d="M 288 300 A 182 182 0 0 1 430 248" fill="none" stroke="#ffffff" stroke-opacity="0.35" stroke-width="14" stroke-linecap="round"/>
+    <line x1="618" y1="618" x2="838" y2="838" stroke="#c47e10" stroke-width="108" stroke-linecap="round"/>
+    <line x1="612" y1="612" x2="830" y2="830" stroke="#f5a623" stroke-width="88" stroke-linecap="round"/>
+
+    <!-- 审计徽章 -->
+    <circle cx="800" cy="250" r="118" fill="#1f9d58"/>
+    <circle cx="800" cy="250" r="111" fill="#2fbf71"/>
+    <polyline points="748,252 786,292 858,206" fill="none" stroke="#ffffff" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+</svg>

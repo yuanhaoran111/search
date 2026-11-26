@@ -11,6 +11,7 @@ from literature_search import (
     _write_log,
     search_crossref,
     search_openalex,
+    split_keywords,
 )
 
 st.set_page_config(
@@ -61,15 +62,30 @@ st.title("透明可审计的学术文献聚合检索工具")
 
 with st.sidebar:
     st.header("检索控制")
-    query = st.text_input("检索词", placeholder="如 machine learning 或 静设备")
+    query = st.text_input(
+        "检索词",
+        placeholder="如 machine learning, deep learning（多个词用逗号分隔）",
+        help="支持中英文逗号分隔多个关键词，按 OR（任一命中）逻辑检索",
+    )
     start = st.button("开始搜索", type="primary")
+    st.caption(
+        "支持一次输入多个关键词，用逗号分隔（中英文逗号均可），按 OR 逻辑检索——"
+        "任一关键词命中即保留该文献。每个关键词按完整短语匹配，避免拆字误命中；"
+        "结果聚合 OpenAlex 与 Crossref 两个学术数据库，按被引次数降序排列。"
+        "关键词含中文时会提示数据库对中文文献覆盖有限。每次检索自动写入日志，"
+        "可在页面底部下载，便于复核与审计。"
+    )
 
 if start:
     query = query.strip()
-    if not query:
+    keywords = split_keywords(query)
+    if not keywords:
         st.warning("请输入检索词")
     else:
-        st.session_state.warning = COVERAGE_WARNING if _has_chinese(query) else None
+        # 拆分后的关键词里任意一个含中文，就触发覆盖率警告
+        st.session_state.warning = (
+            COVERAGE_WARNING if any(_has_chinese(k) for k in keywords) else None
+        )
         with st.spinner("正在检索多源数据库..."):
             openalex_results = search_openalex(query)
             crossref_results = search_crossref(query)
@@ -77,6 +93,7 @@ if start:
         _write_log({
             "timestamp": datetime.now().isoformat(timespec="seconds"),
             "query": query,
+            "keywords": keywords,
             "openalex_count": len(openalex_results),
             "crossref_count": len(crossref_results),
             "coverage_warning": st.session_state.warning,
@@ -101,7 +118,7 @@ if "papers" in st.session_state:
         st.subheader(f"检索结果（共 {len(df)} 条，按被引次数降序）")
         st.dataframe(
             df,
-            use_container_width=True,
+            width="stretch",
             hide_index=True,
             column_config={
                 "标题": st.column_config.TextColumn("标题", width="large"),

@@ -21,7 +21,16 @@ COVERAGE_WARNING = (
 
 
 def _has_chinese(text):
-    return any("\u4e00" <= ch <= "\u9fff" for ch in text)
+    return any("一" <= ch <= "鿿" for ch in text)
+
+
+def split_keywords(query):
+    """把用户输入按逗号（中英文均可）切分成关键词列表，去首尾空白、去空项。
+
+    例："machine learning, deep learning" -> ["machine learning", "deep learning"]
+    单个词（不含逗号）时返回只含一个元素的列表，行为与旧版一致。
+    """
+    return [k.strip() for k in re.split(r"[,，]", query) if k.strip()]
 
 
 def _safe_print(text):
@@ -61,11 +70,18 @@ def _rebuild_abstract(inverted_index):
 
 
 def search_openalex(query):
-    """按关键词查询 OpenAlex 文献，返回结果列表；失败时返回空列表。"""
+    """按关键词查询 OpenAlex 文献，返回结果列表；失败时返回空列表。
+
+    query 为原始输入，可含中英文逗号分隔的多个关键词，内部按 OR 逻辑检索。
+    """
+    keywords = split_keywords(query)
+    if not keywords:
+        return []
     time.sleep(1)  # 遵守 API 请求间隔，避免触发限流
 
+    # 多关键词用 OR 拼接；每个词仍加引号做短语检索，避免被拆成单字匹配
     params = {
-        "search": f'"{query}"',  # 引号短语检索，避免被拆成单字匹配
+        "search": " OR ".join(f'"{k}"' for k in keywords),
         "per-page": 20,
         "mailto": MAILTO,
     }
@@ -80,12 +96,15 @@ def search_openalex(query):
 
     results = []
     raw_works = data.get("results", [])
-    # 本地过滤兜底：标题或摘要必须完整包含连续的关键词，防止 API 分词漏进无关文献
-    keyword = "".join(query.split()).casefold()
+    # 本地过滤兜底（OR 语义）：标题或摘要完整包含任意一个关键词即保留，
+    # 防止 API 分词漏进无关文献
+    norm_keywords = ["".join(k.split()).casefold() for k in keywords]
     for work in raw_works:
         title = work.get("display_name") or "无标题"
         abstract = _rebuild_abstract(work.get("abstract_inverted_index"))
-        if keyword not in "".join(title.split()).casefold() and keyword not in "".join(abstract.split()).casefold():
+        title_norm = "".join(title.split()).casefold()
+        abstract_norm = "".join(abstract.split()).casefold()
+        if not any(k in title_norm or k in abstract_norm for k in norm_keywords):
             continue
         authors = [
             a.get("author", {}).get("display_name", "")
@@ -114,11 +133,19 @@ def search_openalex(query):
 
 
 def search_crossref(query):
-    """按关键词查询 CrossRef 文献，返回结果列表；失败时返回空列表。"""
+    """按关键词查询 CrossRef 文献，返回结果列表；失败时返回空列表。
+
+    query 为原始输入，可含中英文逗号分隔的多个关键词，内部按 OR 逻辑检索。
+    """
+    keywords = split_keywords(query)
+    if not keywords:
+        return []
     time.sleep(1)
 
+    # 按要求用 OR 拼接多关键词。注意：CrossRef 的 query 参数本身不解析 OR
+    # 运算符（只当普通词参与相关性排序），真正的 OR 语义由下方本地过滤保证。
     params = {
-        "query": query,
+        "query": " OR ".join(keywords),
         "rows": 20,
         "mailto": MAILTO,
     }
@@ -133,11 +160,14 @@ def search_crossref(query):
 
     results = []
     raw_items = data.get("message", {}).get("items", [])
-    keyword = "".join(query.split()).casefold()
+    # 本地过滤兜底（OR 语义）：任意一个关键词完整命中标题或摘要即保留
+    norm_keywords = ["".join(k.split()).casefold() for k in keywords]
     for item in raw_items:
         title = (item.get("title") or ["无标题"])[0]
         abstract = item.get("abstract") or ""
-        if keyword not in "".join(title.split()).casefold() and keyword not in "".join(abstract.split()).casefold():
+        title_norm = "".join(title.split()).casefold()
+        abstract_norm = "".join(abstract.split()).casefold()
+        if not any(k in title_norm or k in abstract_norm for k in norm_keywords):
             continue
         authors = [
             " ".join(x for x in [a.get("given"), a.get("family")] if x) or a.get("name", "")
@@ -169,9 +199,11 @@ def search_crossref(query):
 if __name__ == "__main__":
     # Windows 控制台默认 GBK，遇到外文作者名会编码报错，强制 UTF-8 并对无法显示的字符降级替换
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-    query = input("请输入查询关键词: ").strip()
+    query = input("请输入查询关键词（多个词用逗号分隔）: ").strip()
+    keywords = split_keywords(query)
 
-    coverage_warning = COVERAGE_WARNING if _has_chinese(query) else None
+    # 任意一个关键词含中文即触发覆盖率警告
+    coverage_warning = COVERAGE_WARNING if any(_has_chinese(k) for k in keywords) else None
     if coverage_warning:
         print(f"\n{coverage_warning}\n")
 
@@ -182,6 +214,7 @@ if __name__ == "__main__":
     _write_log({
         "timestamp": datetime.now().isoformat(timespec="seconds"),
         "query": query,
+        "keywords": keywords,
         "openalex_count": len(openalex_results),
         "crossref_count": len(crossref_results),
         "coverage_warning": coverage_warning,

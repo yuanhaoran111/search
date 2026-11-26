@@ -8,11 +8,11 @@ __pycache__/
 search_log.json
 literature_results.json
 
-# 个人文档与受版权保护的知网原文（不公开）
+# 个人文档与受版权保护的文献原文（不公开）
 *.docx
+*.pdf
+text_*.txt
 ~$*
-caj_*.pdf
-tang_hongwei.pdf
 .qoder-office-docx-locks/
 
 # 图标生成脚本的中间产物（app_icon.png/ico/svg 保留，界面要用）

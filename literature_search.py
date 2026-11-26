@@ -7,15 +7,22 @@ from datetime import datetime
 from pathlib import Path
 
 import requests
+import xml.etree.ElementTree as ET
 
 OPENALEX_URL = "https://api.openalex.org/works"
 CROSSREF_URL = "https://api.crossref.org/works"
+# NCBI E-utilities 免费接口（无需 Key）：esearch 拿 PMID 列表，esummary 拿元数据
+PUBMED_ESEARCH_URL = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi"
+PUBMED_ESUMMARY_URL = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi"
+# arXiv 官方 Atom API：限流极严（每 3 秒 1 请求），返回 XML 需解析
+ARXIV_URL = "https://export.arxiv.org/api/query"
+ARXIV_NS = {"atom": "http://www.w3.org/2005/Atom", "arxiv": "http://arxiv.org/schemas/atom"}
 # 脱敏：真实邮箱不进公开代码。优先读环境变量 OPENALEX_MAILTO，
 # 未设置时用占位符——功能不受影响，只是不享受 API 的 polite pool 优先通道。
 MAILTO = os.environ.get("OPENALEX_MAILTO", "your-email@example.com")
 LOG_FILE = Path(__file__).parent / "search_log.json"
 COVERAGE_WARNING = (
-    "【提示】您正在使用中文检索。当前接入的 OpenAlex 和 Crossref 对中文文献及其引用数据的"
+    "【提示】您正在使用中文检索。当前接入的 OpenAlex、Crossref、PubMed 和 arXiv 对中文文献及其引用数据的"
     "覆盖率有限，部分引用次数可能显示为 0。建议结合其他中文数据库使用。"
 )
 
@@ -196,6 +203,161 @@ def search_crossref(query):
     return results
 
 
+def search_pubmed(query):
+    """按关键词查询 PubMed 文献，返回结果列表；失败时返回空列表。
+
+    走 NCBI E-utilities 免费接口（无需 Key）：先 esearch 取 PMID 列表，
+    再 esummary 取标题/作者/年份/DOI。无 Key 时限 3 请求/秒，故每次请求前
+    time.sleep(0.5)（>=0.4s）防止被封 IP。
+    PubMed 不提供被引次数，citations 统一记 0，合并排序时自然排在后面。
+    """
+    keywords = split_keywords(query)
+    if not keywords:
+        return []
+    time.sleep(0.5)  # NCBI 限流间隔，>=0.4s
+
+    # 多关键词用 OR 拼接；加引号做短语检索，避免拆字误命中
+    params = {
+        "db": "pubmed",
+        "term": " OR ".join(f'"{k}"' for k in keywords),
+        "retmax": 20,
+        "retmode": "json",
+    }
+    try:
+        response = requests.get(PUBMED_ESEARCH_URL, params=params, timeout=10)
+        response.raise_for_status()
+        ids = response.json().get("esearchresult", {}).get("idlist", [])
+    except (requests.RequestException, ValueError) as e:
+        _safe_print(f"[PubMed] esearch 请求失败: {e}")
+        return []
+    if not ids:
+        _safe_print("[PubMed] API 返回 0 条，过滤后保留 0 条:")
+        return []
+
+    time.sleep(0.5)  # 第二次请求同样遵守限流间隔
+    params = {"db": "pubmed", "id": ",".join(ids), "retmode": "json"}
+    try:
+        response = requests.get(PUBMED_ESUMMARY_URL, params=params, timeout=10)
+        response.raise_for_status()
+        summary = response.json().get("result", {})
+    except (requests.RequestException, ValueError) as e:
+        _safe_print(f"[PubMed] esummary 请求失败: {e}")
+        return []
+
+    results = []
+    # 本地过滤兜底（OR 语义）：esummary 不含摘要，故按标题完整命中任意关键词保留
+    norm_keywords = ["".join(k.split()).casefold() for k in keywords]
+    for pmid in ids:
+        item = summary.get(pmid) or {}
+        if not item:
+            continue
+        title = item.get("title") or "无标题"
+        title_norm = "".join(title.split()).casefold()
+        if not any(k in title_norm for k in norm_keywords):
+            continue
+        authors = [a.get("name", "") for a in item.get("authors", []) if a.get("name")]
+        # pubdate 形如 "2020 Jan 15" / "2020" / "2020 Jan-Feb"，取其中四位年份
+        m_year = re.search(r"\b(?:19|20)\d{2}\b", item.get("pubdate") or "")
+        year = int(m_year.group(0)) if m_year else None
+        # DOI 容错：优先 articleids 里 idtype=doi；缺失时回退 elocationid；
+        # 仍没有则置 None（PubMed 部分文章确实无 DOI）
+        doi = None
+        for aid in item.get("articleids", []):
+            if aid.get("idtype") == "doi" and aid.get("value"):
+                doi = aid["value"]
+                break
+        if not doi:
+            m_doi = re.search(r"10\.\d{4,9}/\S+", item.get("elocationid") or "")
+            doi = m_doi.group(0) if m_doi else None
+        doi_url = f"https://doi.org/{doi}" if doi else None
+        results.append({
+            "title": title,
+            "authors": authors,
+            "year": year,
+            "doi": doi_url,
+            "url": f"https://pubmed.ncbi.nlm.nih.gov/{pmid}/",
+            "pdf_url": None,
+            "abstract": "",  # esummary 不返回摘要
+            "citations": 0,  # PubMed 无被引次数，默认 0 排后
+            "source": "PubMed",
+        })
+
+    _safe_print(f"[PubMed] API 返回 {len(ids)} 条，过滤后保留 {len(results)} 条:")
+    for p in results:
+        _safe_print(f"  ✓ {p['title']}")
+    return results
+
+
+def search_arxiv(query):
+    """按关键词查询 arXiv 文献，返回结果列表；失败时返回空列表。
+
+    走 arXiv 官方 Atom API（export.arxiv.org/api/query），返回 XML 用 ElementTree 解析。
+    arXiv 限流极严：每 3 秒只允许 1 个请求，故请求前 time.sleep(3)。
+    arXiv 不提供被引次数，citations 统一记 0，合并排序时排在后面。
+    """
+    keywords = split_keywords(query)
+    if not keywords:
+        return []
+    time.sleep(3)  # arXiv 严格限流：每 3 秒 1 请求
+
+    # 多关键词用 OR 拼接；all: 字段加引号做短语检索，避免拆字误命中
+    params = {
+        "search_query": " OR ".join(f'all:"{k}"' for k in keywords),
+        "start": 0,
+        "max_results": 20,
+    }
+    try:
+        response = requests.get(ARXIV_URL, params=params, timeout=15)
+        response.raise_for_status()
+        root = ET.fromstring(response.content)
+    except (requests.RequestException, ET.ParseError) as e:
+        _safe_print(f"[arXiv] 请求失败: {e}")
+        return []
+
+    results = []
+    entries = root.findall("atom:entry", ARXIV_NS)
+    # 本地过滤兜底（OR 语义）：标题或摘要完整包含任意一个关键词即保留
+    norm_keywords = ["".join(k.split()).casefold() for k in keywords]
+    for entry in entries:
+        # arXiv 的 title/summary 常带换行与多余空白，压成单行便于匹配与展示
+        title = re.sub(r"\s+", " ", entry.findtext("atom:title", "", ARXIV_NS) or "").strip() or "无标题"
+        abstract = re.sub(r"\s+", " ", entry.findtext("atom:summary", "", ARXIV_NS) or "").strip()
+        title_norm = "".join(title.split()).casefold()
+        abstract_norm = "".join(abstract.split()).casefold()
+        if not any(k in title_norm or k in abstract_norm for k in norm_keywords):
+            continue
+        authors = [
+            a.findtext("atom:name", "", ARXIV_NS)
+            for a in entry.findall("atom:author", ARXIV_NS)
+        ]
+        # published 形如 "2020-01-15T12:00:00Z"，取前四位年份
+        m_year = re.search(r"\b(?:19|20)\d{2}\b", entry.findtext("atom:published", "", ARXIV_NS) or "")
+        year = int(m_year.group(0)) if m_year else None
+        abs_url = entry.findtext("atom:id", "", ARXIV_NS) or None
+        pdf_url = None
+        for link in entry.findall("atom:link", ARXIV_NS):
+            if link.get("title") == "pdf":
+                pdf_url = link.get("href")
+        doi = entry.findtext("arxiv:doi", "", ARXIV_NS) or None
+        doi_url = f"https://doi.org/{doi}" if doi else None
+        results.append({
+            "title": title,
+            "authors": authors,
+            "year": year,
+            "doi": doi_url,
+            "url": abs_url,
+            "pdf_url": pdf_url,
+            "abstract": abstract,
+            "citations": 0,  # arXiv 无被引次数，默认 0 排后
+            "source": "arXiv",
+        })
+
+    _safe_print(f"[arXiv] API 返回 {len(entries)} 条，过滤后保留 {len(results)} 条:")
+    for p in results:
+        _safe_print(f"  ✓ {p['title']}")
+    return results
+
+
 if __name__ == "__main__":
     # Windows 控制台默认 GBK，遇到外文作者名会编码报错，强制 UTF-8 并对无法显示的字符降级替换
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -209,7 +371,9 @@ if __name__ == "__main__":
 
     openalex_results = search_openalex(query)
     crossref_results = search_crossref(query)
-    papers = openalex_results + crossref_results
+    pubmed_results = search_pubmed(query)
+    arxiv_results = search_arxiv(query)
+    papers = openalex_results + crossref_results + pubmed_results + arxiv_results
 
     _write_log({
         "timestamp": datetime.now().isoformat(timespec="seconds"),
@@ -217,6 +381,8 @@ if __name__ == "__main__":
         "keywords": keywords,
         "openalex_count": len(openalex_results),
         "crossref_count": len(crossref_results),
+        "pubmed_count": len(pubmed_results),
+        "arxiv_count": len(arxiv_results),
         "coverage_warning": coverage_warning,
     })
 

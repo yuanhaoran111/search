@@ -15,8 +15,10 @@ from literature_search import (
     LOG_FILE,
     _has_chinese,
     _write_log,
+    search_arxiv,
     search_crossref,
     search_openalex,
+    search_pubmed,
     split_keywords,
 )
 
@@ -77,7 +79,8 @@ with st.sidebar:
     st.caption(
         "支持一次输入多个关键词，用逗号分隔（中英文逗号均可），按 OR 逻辑检索——"
         "任一关键词命中即保留该文献。每个关键词按完整短语匹配，避免拆字误命中；"
-        "结果聚合 OpenAlex 与 Crossref 两个学术数据库，按被引次数降序排列。"
+        "结果聚合 OpenAlex、Crossref、PubMed 与 arXiv 四个学术数据库，按被引次数降序排列"
+        "（PubMed 与 arXiv 不提供被引次数，记 0 排在后面）。"
         "关键词含中文时会提示数据库对中文文献覆盖有限。每次检索自动写入日志，"
         "可在页面底部下载，便于复核与审计。"
     )
@@ -95,13 +98,19 @@ if start:
         with st.spinner("正在检索多源数据库..."):
             openalex_results = search_openalex(query)
             crossref_results = search_crossref(query)
-        st.session_state.papers = openalex_results + crossref_results
+            pubmed_results = search_pubmed(query)
+            arxiv_results = search_arxiv(query)
+        st.session_state.papers = (
+            openalex_results + crossref_results + pubmed_results + arxiv_results
+        )
         _write_log({
             "timestamp": datetime.now().isoformat(timespec="seconds"),
             "query": query,
             "keywords": keywords,
             "openalex_count": len(openalex_results),
             "crossref_count": len(crossref_results),
+            "pubmed_count": len(pubmed_results),
+            "arxiv_count": len(arxiv_results),
             "coverage_warning": st.session_state.warning,
         })
 

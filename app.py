@@ -1,5 +1,11 @@
-from datetime import datetime
+import sys
 from pathlib import Path
+
+# 把本文件所在目录加入模块搜索路径：无论以何种工作目录启动（本地终端、
+# Streamlit Cloud 等），都能 import 同目录下的 literature_search.py
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from datetime import datetime
 
 import pandas as pd
 import streamlit as st
